@@ -1,0 +1,31 @@
+{
+    "node": "n8n-nodes-base.chatBotEnhancedRedisTrigger",
+    "nodeVersion": "1.0",
+    "codexVersion": "1.0",
+    "categories": [
+        "Miscellaneous"
+    ],
+    "subcategories": {
+        "Miscellaneous": [
+            "Real-time Events"
+        ]
+    },
+    "resources": {
+        "credentialDocumentation": [
+            {
+                "url": "https://redis.io/docs/manual/keyspace-notifications/"
+            }
+        ],
+        "primaryDocumentation": [
+            {
+                "url": "https://docs.n8n.io/integrations/trigger-nodes/"
+            }
+        ]
+    },
+    "alias": [
+        "redis trigger",
+        "keyspace notification",
+        "real-time redis",
+        "redis monitor"
+    ]
+}

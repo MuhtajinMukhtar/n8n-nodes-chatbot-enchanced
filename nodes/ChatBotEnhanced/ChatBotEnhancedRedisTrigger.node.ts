@@ -24,32 +24,6 @@ export class ChatBotEnhancedRedisTrigger implements INodeType {
 		subtitle: '={{$parameter["keyPattern"] + " (" + $parameter["eventTypes"].join(", ") + ")"}}',
 		description:
 			'ChatBot Enhanced with real-time trigger capabilities for monitoring Redis key changes and session events',
-		codex: {
-			categories: ['Trigger'],
-			subcategories: {
-				Trigger: ['Database', 'Real-time', 'Event-driven'],
-			},
-			resources: {
-				primaryDocumentation: [
-					{
-						url: 'https://docs.n8n.io/integrations/trigger-nodes/',
-					},
-				],
-				credentialDocumentation: [
-					{
-						url: 'https://redis.io/docs/manual/keyspace-notifications/',
-					},
-				],
-			},
-			alias: [
-				'redis trigger',
-				'keyspace notification',
-				'real-time redis',
-				'redis monitor',
-				'event trigger',
-				'database trigger',
-			],
-		},
 		defaults: {
 			name: 'Chatbot Enhanced - Trigger',
 		},

@@ -1,0 +1,34 @@
+{
+    "node": "n8n-nodes-base.chatBotEnhanced",
+    "nodeVersion": "1.0",
+    "codexVersion": "1.0",
+    "categories": [
+        "Miscellaneous"
+    ],
+    "subcategories": {
+        "Miscellaneous": [
+            "Message Processing"
+        ]
+    },
+    "resources": {
+        "credentialDocumentation": [
+            {
+                "url": "https://redis.io/docs/getting-started/"
+            }
+        ],
+        "primaryDocumentation": [
+            {
+                "url": "https://docs.n8n.io/integrations/community-nodes/"
+            }
+        ]
+    },
+    "alias": [
+        "chat bot",
+        "chatbot",
+        "redis",
+        "rate limiter",
+        "spam filter",
+        "message buffer",
+        "session management"
+    ]
+}

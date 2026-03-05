@@ -23,35 +23,6 @@ export class ChatBotEnhanced implements INodeType {
 		version: 1,
 		subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
 		description: 'Advanced chatbot functionality with smart rate limiting, message buffering, session management, and Redis integration for scalable conversation automation',
-		codex: {
-			categories: ['Data & Storage'],
-			subcategories: {
-				'Data & Storage': ['Redis', 'Session Management', 'Cache', 'Message Processing']
-			},
-			resources: {
-				primaryDocumentation: [
-					{
-						url: 'https://docs.n8n.io/integrations/community-nodes/'
-					},
-					{
-						url: 'https://github.com/n8n-io/n8n/blob/master/packages/nodes-base/CONTRIBUTING.md'
-					}
-				],
-				credentialDocumentation: [
-					{
-						url: 'https://redis.io/docs/getting-started/'
-					},
-					{
-						url: 'https://redis.io/docs/manual/security/'
-					}
-				]
-			},
-			alias: [
-				'chat bot', 'conversation bot', 'redis cache', 'rate limiter', 
-				'spam filter', 'message queue', 'session store', 'conversation memory',
-				'chatbot automation', 'messaging automation'
-			]
-		},
 		defaults: {
 			name: 'ChatBot Enhanced',
 		},
@@ -102,19 +73,16 @@ export class ChatBotEnhanced implements INodeType {
 					{
 						name: 'Buffer Messages',
 						value: 'bufferMessages',
-						action: 'Buffer message',
 						description: 'Collect multiple messages and flush after time delay',
 					},
 					{
 						name: 'Spam Detection',
 						value: 'spamDetection',
-						action: 'Spam detection',
 						description: 'Protect chatbot from spam and malicious content',
 					},
 					{
 						name: 'Rate Limit',
 						value: 'rateLimit',
-						action: 'Rate limit',
 						description: 'Prevent message flooding with smart rate limiting',
 					},
 				],
@@ -712,16 +680,16 @@ export class ChatBotEnhanced implements INodeType {
 
 		// Initialize Redis connection
 		let redisManager: RedisManager | null = null;
-		
+
 		try {
 			// Get Redis credentials using built-in n8n method
 			const credentials = await this.getCredentials('redis') as RedisCredential;
-			
+
 			// Initialize Redis manager
 			redisManager = new RedisManager(credentials, {
 				connectionTimeout: 5000,
 			});
-			
+
 			// Test Redis connection immediately before any operations
 			let redisHealthy = false;
 			try {
@@ -734,7 +702,7 @@ export class ChatBotEnhanced implements INodeType {
 				// Redis health check failed - logged internally
 				redisHealthy = false;
 			}
-			
+
 			if (!redisHealthy) {
 				// Redis is not healthy - throwing error
 				// Throw error immediately at the top level to properly fail the node
@@ -750,10 +718,10 @@ export class ChatBotEnhanced implements INodeType {
 				throw new NodeOperationError(this.getNode(), 'No input data provided');
 			}
 			const itemIndex = 0;
-			
+
 			// Get operation type to route to appropriate handler
 			const operation = this.getNodeParameter('operation', itemIndex) as string;
-			
+
 			switch (operation) {
 				case 'bufferMessages':
 					return await ChatBotEnhanced.prototype.executeBufferMessages.call(this, redisManager, items, itemIndex, successOutput, spamOutput, processOutput);
@@ -808,392 +776,392 @@ export class ChatBotEnhanced implements INodeType {
 		try {
 			const sessionKey = this.getNodeParameter('sessionKey', itemIndex) as string;
 			const messageContent = this.getNodeParameter('messageContent', itemIndex) as string;
-				const keyPrefix = this.getNodeParameter('keyPrefix', itemIndex) as string;
+			const keyPrefix = this.getNodeParameter('keyPrefix', itemIndex) as string;
 
-				// Buffer configuration
-				const bufferTime = this.getNodeParameter('bufferTime', itemIndex, 30) as number;
-				const bufferSize = this.getNodeParameter('bufferSize', itemIndex, 100) as number;
-				
-				// Debug: Buffer execution started
-				
-				// Anti-spam parameters (will be used during buffer flush)
-				const antiSpamType = this.getNodeParameter('antiSpamType', itemIndex, 'disabled') as string;
+			// Buffer configuration
+			const bufferTime = this.getNodeParameter('bufferTime', itemIndex, 30) as number;
+			const bufferSize = this.getNodeParameter('bufferSize', itemIndex, 100) as number;
 
-				// BufferKey with collision avoidance
-				const { id } = this.getWorkflow();
-				const bufferKey = `${keyPrefix}_buffer_${id}_${sessionKey}`;
-				const waitAmount = bufferTime * 1000; // Convert to milliseconds
+			// Debug: Buffer execution started
 
-				// Get buffer state from Redis - simplified without nested health checks
-				const getBufferState = async (): Promise<BufferState | null> => {
-					try {
-						const val = await redisManager!.read(bufferKey);
-						if (!val) return null;
-						return JSON.parse(val) as BufferState;
-					} catch (error) {
-						// Failed to read buffer state - logged internally
-						// Return null instead of throwing to allow graceful handling
-						return null;
-					}
+			// Anti-spam parameters (will be used during buffer flush)
+			const antiSpamType = this.getNodeParameter('antiSpamType', itemIndex, 'disabled') as string;
+
+			// BufferKey with collision avoidance
+			const { id } = this.getWorkflow();
+			const bufferKey = `${keyPrefix}_buffer_${id}_${sessionKey}`;
+			const waitAmount = bufferTime * 1000; // Convert to milliseconds
+
+			// Get buffer state from Redis - simplified without nested health checks
+			const getBufferState = async (): Promise<BufferState | null> => {
+				try {
+					const val = await redisManager!.read(bufferKey);
+					if (!val) return null;
+					return JSON.parse(val) as BufferState;
+				} catch (error) {
+					// Failed to read buffer state - logged internally
+					// Return null instead of throwing to allow graceful handling
+					return null;
+				}
+			};
+
+			// Setup cancellation handler with error handling
+			this.onExecutionCancellation(async () => {
+				try {
+					await redisManager!.delete(bufferKey);
+				} catch (error) {
+					// Ignore cleanup errors during cancellation
+				}
+			});
+
+			// Get existing buffer state with error handling
+			const existingBuffer = await getBufferState();
+			const newMessage: BufferedMessage = {
+				content: messageContent,
+				userId: sessionKey,
+				timestamp: Date.now(),
+				metadata: {
+					sessionKey: sessionKey,
+					itemIndex: itemIndex
+				},
+			};
+
+			if (!existingBuffer) {
+				// FIRST MESSAGE - Create buffer and wait
+				const bufferState: BufferState = {
+					exp: Date.now() + waitAmount,
+					data: [newMessage],
+					sessionId: sessionKey,
+					totalCount: 1,
 				};
 
-				// Setup cancellation handler with error handling
-				this.onExecutionCancellation(async () => {
+				try {
+					await redisManager!.write(bufferKey, JSON.stringify(bufferState));
+				} catch (redisError) {
+					throw new NodeOperationError(
+						this.getNode(),
+						`Failed to write buffer state to Redis: ${redisError instanceof Error ? redisError.message : 'Unknown Redis error'}`
+					);
+				}
+
+				// Check if buffer size reached immediately
+				if (bufferState.totalCount >= bufferSize) {
+					// Size trigger - flush immediately
+					const buffer = await getBufferState();
+
+					// Analyze buffer for spam
+					const spamAnalysis = await ChatBotEnhanced.analyzeBufferForSpam(
+						this, redisManager!, buffer!, antiSpamType, itemIndex
+					);
+
+					// Send spam report if any spam detected
+					if (spamAnalysis.spamDetected && spamAnalysis.spamMessages.length > 0) {
+						spamOutput.push({
+							json: {
+								type: 'spam_analysis',
+								totalMessages: buffer!.totalCount,
+								spamMessages: spamAnalysis.spamMessages,
+								cleanMessages: spamAnalysis.cleanMessages,
+								spamCount: spamAnalysis.spamMessages.length,
+								spamTypes: spamAnalysis.spamTypes,
+								sessionId: sessionKey,
+								timestamp: Date.now(),
+							},
+							pairedItem: { item: itemIndex },
+						});
+					}
+
+					successOutput.push({
+						json: {
+							type: 'buffer_flush',
+							messages: buffer!.data.map(msg => msg.content),
+							totalMessages: buffer!.totalCount,
+							trigger: 'size',
+							spamAnalysis: {
+								spamDetected: spamAnalysis.spamDetected,
+								spamCount: spamAnalysis.spamMessages.length,
+								cleanCount: spamAnalysis.cleanMessages.length,
+							},
+							sessionId: sessionKey,
+							timestamp: Date.now(),
+						},
+						pairedItem: { item: itemIndex },
+					});
+
+					// Clean up buffer from Redis (non-critical operation)
 					try {
 						await redisManager!.delete(bufferKey);
+					} catch (deleteError) {
+						// Log but don't fail the operation since buffer flush succeeded
+					}
+
+					return [successOutput, spamOutput, processOutput];
+				}
+
+				// BLOCKING WAIT for timer (TimedBuffer pattern)
+				// Constants for buffer wait protection (see tech-spec-fix-emergency-timeout-override-buffer-message.md)
+				const BUFFER_WAIT_INTERVAL_MS = 100; // Each iteration sleeps for 100ms
+				const MIN_ABSOLUTE_WAIT_MS = 10000; // Minimum 10 seconds absolute wait
+				const MIN_WAIT_ITERATIONS = 50; // Minimum iterations to prevent premature exit
+				const SAFETY_BUFFER_MS = 2000; // Safety buffer on top of bufferTime
+				const ABSOLUTE_SAFETY_BUFFER_MS = 3000; // Safety buffer for absolute max wait
+
+				let resume = false;
+				let waitIterations = 0;
+				const startTime = Date.now();
+				const maxWaitTime = Date.now() + (bufferTime * 1000) + SAFETY_BUFFER_MS;
+				// Dynamic absolute max: at least 10s, or bufferTime + 3s safety buffer
+				const ABSOLUTE_MAX_WAIT = Math.max(MIN_ABSOLUTE_WAIT_MS, bufferTime * 1000 + ABSOLUTE_SAFETY_BUFFER_MS);
+				// Iterations based on bufferTime: 10 iterations per second (100ms each), minimum 50
+				const MAX_WAIT_ITERATIONS = Math.max(MIN_WAIT_ITERATIONS, bufferTime * (1000 / BUFFER_WAIT_INTERVAL_MS));
+
+
+				while (!resume) {
+					// Circuit breaker protection - prevents infinite loops (iterations-based safety)
+					if (waitIterations++ > MAX_WAIT_ITERATIONS) {
+						resume = true;
+						break;
+					}
+
+					// Timeout protection
+					const elapsedTime = Date.now() - startTime;
+					if (Date.now() > maxWaitTime || elapsedTime > ABSOLUTE_MAX_WAIT) {
+						// Buffer timeout reached
+						resume = true;
+						break;
+					}
+
+					// CRITICAL: Enhanced Redis connection monitoring during buffer wait to prevent infinite loop
+
+					// Use async health check instead of sync isAvailable
+					let healthCheckPassed = false;
+					try {
+						healthCheckPassed = await redisManager!.healthCheck();
+					} catch (healthError) {
+						// Connection health check failed - return error data instead of throwing
+						const errorOutput: INodeExecutionData[] = [{
+							json: {
+								error: 'Redis Health Check Failed',
+								message: 'Redis connection health check failed during buffer wait operation',
+								sessionKey,
+								timestamp: Date.now(),
+								errorDetails: healthError instanceof Error ? healthError.message : 'Unknown error'
+							},
+							pairedItem: { item: itemIndex }
+						}];
+						return [errorOutput, [], []];
+					}
+
+					if (!healthCheckPassed) {
+						// Connection is not healthy - return error data instead of throwing
+						// Redis connection unhealthy - handled internally
+						const errorOutput: INodeExecutionData[] = [{
+							json: {
+								error: 'Redis Connection Lost',
+								message: 'Redis connection became unhealthy during buffer wait operation',
+								sessionKey,
+								timestamp: Date.now()
+							},
+							pairedItem: { item: itemIndex }
+						}];
+						return [errorOutput, [], []];
+					}
+
+					let refreshBuffer;
+
+					// Get buffer state with timeout protection
+					try {
+						const bufferStatePromise = getBufferState();
+						const timeoutPromise = new Promise<BufferState | null>((resolve) => {
+							setTimeout(() => resolve(null), 3000);
+						});
+
+						refreshBuffer = await Promise.race([bufferStatePromise, timeoutPromise]);
 					} catch (error) {
-						// Ignore cleanup errors during cancellation
-					}
-				});
-
-				// Get existing buffer state with error handling
-				const existingBuffer = await getBufferState();
-				const newMessage: BufferedMessage = {
-					content: messageContent,
-					userId: sessionKey,
-					timestamp: Date.now(),
-					metadata: {
-						sessionKey: sessionKey,
-						itemIndex: itemIndex
-					},
-				};
-
-				if (!existingBuffer) {
-					// FIRST MESSAGE - Create buffer and wait
-					const bufferState: BufferState = {
-						exp: Date.now() + waitAmount,
-						data: [newMessage],
-						sessionId: sessionKey,
-						totalCount: 1,
-					};
-
-					try {
-						await redisManager!.write(bufferKey, JSON.stringify(bufferState));
-					} catch (redisError) {
-						throw new NodeOperationError(
-							this.getNode(), 
-							`Failed to write buffer state to Redis: ${redisError instanceof Error ? redisError.message : 'Unknown Redis error'}`
-						);
+						// getBufferState() error - logged internally
+						refreshBuffer = null;
 					}
 
-					// Check if buffer size reached immediately
-					if (bufferState.totalCount >= bufferSize) {
-						// Size trigger - flush immediately
-						const buffer = await getBufferState();
-						
-						// Analyze buffer for spam
-						const spamAnalysis = await ChatBotEnhanced.analyzeBufferForSpam(
-							this, redisManager!, buffer!, antiSpamType, itemIndex
-						);
-						
-						// Send spam report if any spam detected
-						if (spamAnalysis.spamDetected && spamAnalysis.spamMessages.length > 0) {
-							spamOutput.push({
-								json: {
-									type: 'spam_analysis',
-									totalMessages: buffer!.totalCount,
-									spamMessages: spamAnalysis.spamMessages,
-									cleanMessages: spamAnalysis.cleanMessages,
-									spamCount: spamAnalysis.spamMessages.length,
-									spamTypes: spamAnalysis.spamTypes,
-									sessionId: sessionKey,
-									timestamp: Date.now(),
-								},
-								pairedItem: { item: itemIndex },
-							});
-						}
-						
-						successOutput.push({
+					if (refreshBuffer === null) {
+						// Redis connection lost - handled internally
+						// Return error data instead of throwing to prevent infinite loop
+						const errorOutput: INodeExecutionData[] = [{
 							json: {
-								type: 'buffer_flush',
-								messages: buffer!.data.map(msg => msg.content),
-								totalMessages: buffer!.totalCount,
-								trigger: 'size',
-								spamAnalysis: {
-									spamDetected: spamAnalysis.spamDetected,
-									spamCount: spamAnalysis.spamMessages.length,
-									cleanCount: spamAnalysis.cleanMessages.length,
-								},
-								sessionId: sessionKey,
-								timestamp: Date.now(),
+								error: 'Redis Connection Lost',
+								message: 'Lost connection to Redis during buffer wait operation',
+								sessionKey,
+								timestamp: Date.now()
 							},
-							pairedItem: { item: itemIndex },
-						});
-						
-						// Clean up buffer from Redis (non-critical operation)
-						try {
-							await redisManager!.delete(bufferKey);
-						} catch (deleteError) {
-							// Log but don't fail the operation since buffer flush succeeded
-						}
-						
-						return [successOutput, spamOutput, processOutput];
+							pairedItem: { item: itemIndex }
+						}];
+						return [errorOutput, [], []];
 					}
 
-					// BLOCKING WAIT for timer (TimedBuffer pattern)
-					// Constants for buffer wait protection (see tech-spec-fix-emergency-timeout-override-buffer-message.md)
-					const BUFFER_WAIT_INTERVAL_MS = 100; // Each iteration sleeps for 100ms
-					const MIN_ABSOLUTE_WAIT_MS = 10000; // Minimum 10 seconds absolute wait
-					const MIN_WAIT_ITERATIONS = 50; // Minimum iterations to prevent premature exit
-					const SAFETY_BUFFER_MS = 2000; // Safety buffer on top of bufferTime
-					const ABSOLUTE_SAFETY_BUFFER_MS = 3000; // Safety buffer for absolute max wait
-
-					let resume = false;
-					let waitIterations = 0;
-					const startTime = Date.now();
-					const maxWaitTime = Date.now() + (bufferTime * 1000) + SAFETY_BUFFER_MS;
-					// Dynamic absolute max: at least 10s, or bufferTime + 3s safety buffer
-					const ABSOLUTE_MAX_WAIT = Math.max(MIN_ABSOLUTE_WAIT_MS, bufferTime * 1000 + ABSOLUTE_SAFETY_BUFFER_MS);
-					// Iterations based on bufferTime: 10 iterations per second (100ms each), minimum 50
-					const MAX_WAIT_ITERATIONS = Math.max(MIN_WAIT_ITERATIONS, bufferTime * (1000 / BUFFER_WAIT_INTERVAL_MS));
-
-
-					while (!resume) {
-						// Circuit breaker protection - prevents infinite loops (iterations-based safety)
-						if (waitIterations++ > MAX_WAIT_ITERATIONS) {
-							resume = true;
-							break;
-						}
-						
-						// Timeout protection
-						const elapsedTime = Date.now() - startTime;
-						if (Date.now() > maxWaitTime || elapsedTime > ABSOLUTE_MAX_WAIT) {
-							// Buffer timeout reached
-							resume = true;
-							break;
-						}
-						
-						// CRITICAL: Enhanced Redis connection monitoring during buffer wait to prevent infinite loop
-						
-						// Use async health check instead of sync isAvailable
-						let healthCheckPassed = false;
-						try {
-							healthCheckPassed = await redisManager!.healthCheck();
-						} catch (healthError) {
-							// Connection health check failed - return error data instead of throwing
-							const errorOutput: INodeExecutionData[] = [{
-								json: {
-									error: 'Redis Health Check Failed',
-									message: 'Redis connection health check failed during buffer wait operation',
-									sessionKey,
-									timestamp: Date.now(),
-									errorDetails: healthError instanceof Error ? healthError.message : 'Unknown error'
-								},
-								pairedItem: { item: itemIndex }
-							}];
-							return [errorOutput, [], []];
-						}
-						
-						if (!healthCheckPassed) {
-							// Connection is not healthy - return error data instead of throwing
-							// Redis connection unhealthy - handled internally
-							const errorOutput: INodeExecutionData[] = [{
-								json: {
-									error: 'Redis Connection Lost',
-									message: 'Redis connection became unhealthy during buffer wait operation',
-									sessionKey,
-									timestamp: Date.now()
-								},
-								pairedItem: { item: itemIndex }
-							}];
-							return [errorOutput, [], []];
-						}
-						
-						let refreshBuffer;
-						
-						// Get buffer state with timeout protection
-						try {
-							const bufferStatePromise = getBufferState();
-							const timeoutPromise = new Promise<BufferState | null>((resolve) => {
-								setTimeout(() => resolve(null), 3000);
-							});
-							
-							refreshBuffer = await Promise.race([bufferStatePromise, timeoutPromise]);
-						} catch (error) {
-							// getBufferState() error - logged internally
-							refreshBuffer = null;
-						}
-						
-						if (refreshBuffer === null) {
-							// Redis connection lost - handled internally
-							// Return error data instead of throwing to prevent infinite loop
-							const errorOutput: INodeExecutionData[] = [{
-								json: {
-									error: 'Redis Connection Lost',
-									message: 'Lost connection to Redis during buffer wait operation',
-									sessionKey,
-									timestamp: Date.now()
-								},
-								pairedItem: { item: itemIndex }
-							}];
-							return [errorOutput, [], []];
-						}
-						
-						if (!refreshBuffer) {
-							resume = true;
-							break;
-						}
-
-						
-						// Check if buffer size reached during wait
-						if (refreshBuffer && refreshBuffer.totalCount >= bufferSize) {
-							resume = true;
-							break;
-						}
-
-						// Defensive timing calculation with validation
-						if (!refreshBuffer || !refreshBuffer.exp || isNaN(refreshBuffer.exp)) {
-							resume = true;
-							break;
-						}
-						
-						const remainingTime = Math.max(0, refreshBuffer.exp - Date.now());
-						resume = remainingTime <= 50; // 50ms tolerance for timing inconsistencies
-						
-						if (!resume) {
-							const waitTime = Math.min(remainingTime, 100); // Check every 100ms max
-							await new Promise((resolve) => {
-								const timer = setTimeout(resolve, waitTime);
-								this.onExecutionCancellation(() => clearTimeout(timer));
-							});
-						}
+					if (!refreshBuffer) {
+						resume = true;
+						break;
 					}
 
-					// Timer completed or size reached - flush buffer
-					const finalBuffer = await getBufferState();
-					if (finalBuffer) {
-						const trigger = finalBuffer.totalCount >= bufferSize ? 'size' : 'time';
-						
-						// Analyze buffer for spam BEFORE flushing
-						const spamAnalysis = await ChatBotEnhanced.analyzeBufferForSpam(
-							this, redisManager!, finalBuffer, antiSpamType, itemIndex
-						);
-						
-						// Send spam report if any spam detected
-						if (spamAnalysis.spamDetected && spamAnalysis.spamMessages.length > 0) {
-							spamOutput.push({
-								json: {
-									type: 'spam_analysis',
-									totalMessages: finalBuffer.totalCount,
-									spamMessages: spamAnalysis.spamMessages,
-									cleanMessages: spamAnalysis.cleanMessages,
-									spamCount: spamAnalysis.spamMessages.length,
-									spamTypes: spamAnalysis.spamTypes,
-									sessionId: sessionKey,
-									timestamp: Date.now(),
-								},
-								pairedItem: { item: itemIndex },
-							});
-						}
-						
-						// Always send buffer flush to Success (regardless of spam)
-						successOutput.push({
-							json: {
-								type: 'buffer_flush',
-								messages: finalBuffer.data.map(msg => msg.content),
-								totalMessages: finalBuffer.totalCount,
-								trigger,
-								spamAnalysis: {
-									spamDetected: spamAnalysis.spamDetected,
-									spamCount: spamAnalysis.spamMessages.length,
-									cleanCount: spamAnalysis.cleanMessages.length,
-								},
-								sessionId: sessionKey,
-								timestamp: Date.now(),
-							},
-							pairedItem: { item: itemIndex },
-						});
-						
-						// Clean up buffer from Redis (non-critical operation)
-						try {
-							await redisManager!.delete(bufferKey);
-						} catch (deleteError) {
-							// Log but don't fail the operation since buffer flush succeeded
-						}
+
+					// Check if buffer size reached during wait
+					if (refreshBuffer && refreshBuffer.totalCount >= bufferSize) {
+						resume = true;
+						break;
 					}
 
-				} else {
-					// SUBSEQUENT MESSAGE - Add to existing buffer
-					const updatedData = [...existingBuffer.data, newMessage];
-					const bufferState: BufferState = {
-						exp: Date.now() + waitAmount, // Reset timer
-						data: updatedData,
-						sessionId: sessionKey,
-						totalCount: updatedData.length,
-					};
-
-					try {
-						await redisManager!.write(bufferKey, JSON.stringify(bufferState));
-					} catch (redisError) {
-						throw new NodeOperationError(
-							this.getNode(), 
-							`Failed to write updated buffer state to Redis: ${redisError instanceof Error ? redisError.message : 'Unknown Redis error'}`
-						);
+					// Defensive timing calculation with validation
+					if (!refreshBuffer || !refreshBuffer.exp || isNaN(refreshBuffer.exp)) {
+						resume = true;
+						break;
 					}
 
-					// Check if buffer size reached
-					if (bufferState.totalCount >= bufferSize) {
-						// Size trigger - flush immediately
-						// Analyze buffer for spam
-						const spamAnalysis = await ChatBotEnhanced.analyzeBufferForSpam(
-							this, redisManager!, bufferState, antiSpamType, itemIndex
-						);
-						
-						// Send spam report if any spam detected
-						if (spamAnalysis.spamDetected && spamAnalysis.spamMessages.length > 0) {
-							spamOutput.push({
-								json: {
-									type: 'spam_analysis',
-									totalMessages: bufferState.totalCount,
-									spamMessages: spamAnalysis.spamMessages,
-									cleanMessages: spamAnalysis.cleanMessages,
-									spamCount: spamAnalysis.spamMessages.length,
-									spamTypes: spamAnalysis.spamTypes,
-									sessionId: sessionKey,
-									timestamp: Date.now(),
-								},
-								pairedItem: { item: itemIndex },
-							});
-						}
-						
-						successOutput.push({
-							json: {
-								type: 'buffer_flush',
-								messages: bufferState.data.map(msg => msg.content),
-								totalMessages: bufferState.totalCount,
-								trigger: 'size',
-								spamAnalysis: {
-									spamDetected: spamAnalysis.spamDetected,
-									spamCount: spamAnalysis.spamMessages.length,
-									cleanCount: spamAnalysis.cleanMessages.length,
-								},
-								sessionId: sessionKey,
-								timestamp: Date.now(),
-							},
-							pairedItem: { item: itemIndex },
-						});
-						
-						// Clean up buffer from Redis (non-critical operation)
-						try {
-							await redisManager!.delete(bufferKey);
-						} catch (deleteError) {
-							// Log but don't fail the operation since buffer flush succeeded
-						}
-					} else {
-						// Message added to buffer - return skipped (Process output)
-						processOutput.push({
-							json: {
-								status: 'buffered',
-								message: messageContent,
-								sessionId: sessionKey,
-								totalInBuffer: bufferState.totalCount,
-								operationType: 'messageBuffering',
-								timestamp: Date.now(),
-							},
-							pairedItem: { item: itemIndex },
+					const remainingTime = Math.max(0, refreshBuffer.exp - Date.now());
+					resume = remainingTime <= 50; // 50ms tolerance for timing inconsistencies
+
+					if (!resume) {
+						const waitTime = Math.min(remainingTime, 100); // Check every 100ms max
+						await new Promise((resolve) => {
+							const timer = setTimeout(resolve, waitTime);
+							this.onExecutionCancellation(() => clearTimeout(timer));
 						});
 					}
 				}
+
+				// Timer completed or size reached - flush buffer
+				const finalBuffer = await getBufferState();
+				if (finalBuffer) {
+					const trigger = finalBuffer.totalCount >= bufferSize ? 'size' : 'time';
+
+					// Analyze buffer for spam BEFORE flushing
+					const spamAnalysis = await ChatBotEnhanced.analyzeBufferForSpam(
+						this, redisManager!, finalBuffer, antiSpamType, itemIndex
+					);
+
+					// Send spam report if any spam detected
+					if (spamAnalysis.spamDetected && spamAnalysis.spamMessages.length > 0) {
+						spamOutput.push({
+							json: {
+								type: 'spam_analysis',
+								totalMessages: finalBuffer.totalCount,
+								spamMessages: spamAnalysis.spamMessages,
+								cleanMessages: spamAnalysis.cleanMessages,
+								spamCount: spamAnalysis.spamMessages.length,
+								spamTypes: spamAnalysis.spamTypes,
+								sessionId: sessionKey,
+								timestamp: Date.now(),
+							},
+							pairedItem: { item: itemIndex },
+						});
+					}
+
+					// Always send buffer flush to Success (regardless of spam)
+					successOutput.push({
+						json: {
+							type: 'buffer_flush',
+							messages: finalBuffer.data.map(msg => msg.content),
+							totalMessages: finalBuffer.totalCount,
+							trigger,
+							spamAnalysis: {
+								spamDetected: spamAnalysis.spamDetected,
+								spamCount: spamAnalysis.spamMessages.length,
+								cleanCount: spamAnalysis.cleanMessages.length,
+							},
+							sessionId: sessionKey,
+							timestamp: Date.now(),
+						},
+						pairedItem: { item: itemIndex },
+					});
+
+					// Clean up buffer from Redis (non-critical operation)
+					try {
+						await redisManager!.delete(bufferKey);
+					} catch (deleteError) {
+						// Log but don't fail the operation since buffer flush succeeded
+					}
+				}
+
+			} else {
+				// SUBSEQUENT MESSAGE - Add to existing buffer
+				const updatedData = [...existingBuffer.data, newMessage];
+				const bufferState: BufferState = {
+					exp: Date.now() + waitAmount, // Reset timer
+					data: updatedData,
+					sessionId: sessionKey,
+					totalCount: updatedData.length,
+				};
+
+				try {
+					await redisManager!.write(bufferKey, JSON.stringify(bufferState));
+				} catch (redisError) {
+					throw new NodeOperationError(
+						this.getNode(),
+						`Failed to write updated buffer state to Redis: ${redisError instanceof Error ? redisError.message : 'Unknown Redis error'}`
+					);
+				}
+
+				// Check if buffer size reached
+				if (bufferState.totalCount >= bufferSize) {
+					// Size trigger - flush immediately
+					// Analyze buffer for spam
+					const spamAnalysis = await ChatBotEnhanced.analyzeBufferForSpam(
+						this, redisManager!, bufferState, antiSpamType, itemIndex
+					);
+
+					// Send spam report if any spam detected
+					if (spamAnalysis.spamDetected && spamAnalysis.spamMessages.length > 0) {
+						spamOutput.push({
+							json: {
+								type: 'spam_analysis',
+								totalMessages: bufferState.totalCount,
+								spamMessages: spamAnalysis.spamMessages,
+								cleanMessages: spamAnalysis.cleanMessages,
+								spamCount: spamAnalysis.spamMessages.length,
+								spamTypes: spamAnalysis.spamTypes,
+								sessionId: sessionKey,
+								timestamp: Date.now(),
+							},
+							pairedItem: { item: itemIndex },
+						});
+					}
+
+					successOutput.push({
+						json: {
+							type: 'buffer_flush',
+							messages: bufferState.data.map(msg => msg.content),
+							totalMessages: bufferState.totalCount,
+							trigger: 'size',
+							spamAnalysis: {
+								spamDetected: spamAnalysis.spamDetected,
+								spamCount: spamAnalysis.spamMessages.length,
+								cleanCount: spamAnalysis.cleanMessages.length,
+							},
+							sessionId: sessionKey,
+							timestamp: Date.now(),
+						},
+						pairedItem: { item: itemIndex },
+					});
+
+					// Clean up buffer from Redis (non-critical operation)
+					try {
+						await redisManager!.delete(bufferKey);
+					} catch (deleteError) {
+						// Log but don't fail the operation since buffer flush succeeded
+					}
+				} else {
+					// Message added to buffer - return skipped (Process output)
+					processOutput.push({
+						json: {
+							status: 'buffered',
+							message: messageContent,
+							sessionId: sessionKey,
+							totalInBuffer: bufferState.totalCount,
+							operationType: 'messageBuffering',
+							timestamp: Date.now(),
+						},
+						pairedItem: { item: itemIndex },
+					});
+				}
+			}
 
 		} catch (error) {
 			const errorOutput = {
@@ -1529,14 +1497,14 @@ export class ChatBotEnhanced implements INodeType {
 					spamTypes.push('repeated_content');
 				}
 				break;
-				
+
 			case 'flood':
 				// For flood protection, check if buffer size reached too quickly
 				const bufferCreationTime = Math.min(...bufferState.data.map(msg => msg.timestamp));
 				const bufferDuration = Date.now() - bufferCreationTime;
 				const floodMaxMessages = executeFunctions.getNodeParameter('floodMaxMessages', itemIndex, 5) as number;
 				const floodTimeWindow = executeFunctions.getNodeParameter('floodTimeWindow', itemIndex, 30) as number;
-				
+
 				if (bufferState.data.length >= floodMaxMessages && bufferDuration < (floodTimeWindow * 1000)) {
 					// All messages are considered spam due to flooding
 					for (const message of bufferState.data) {
@@ -1551,7 +1519,7 @@ export class ChatBotEnhanced implements INodeType {
 					cleanMessages.push(...bufferState.data.map(msg => msg.content));
 				}
 				break;
-				
+
 			case 'pattern':
 				// Check each message for spam patterns
 				for (const message of bufferState.data) {
@@ -1584,7 +1552,7 @@ export class ChatBotEnhanced implements INodeType {
 	 * Analyze repeated content within buffered messages
 	 */
 	private static analyzeRepeatedContent(
-		messages: BufferedMessage[], 
+		messages: BufferedMessage[],
 		similarityThreshold: number
 	): {
 		spamMessages: Array<{ content: string; reason: string; confidence: number }>;
@@ -1607,17 +1575,17 @@ export class ChatBotEnhanced implements INodeType {
 			// Compare with other messages in buffer
 			for (let j = 0; j < messages.length; j++) {
 				if (i === j) continue;
-				
+
 				const otherMsg = messages[j];
 				const similarity = ChatBotEnhanced.calculateStringSimilarity(
-					currentMsg.content, 
+					currentMsg.content,
 					otherMsg.content
 				);
 
 				if (similarity >= similarityThreshold) {
 					maxSimilarity = Math.max(maxSimilarity, similarity);
 					isSpam = true;
-					
+
 					// Mark both messages as spam (if not already processed)
 					if (!processedMessages.has(otherMsg.content)) {
 						spamMessages.push({
@@ -1656,19 +1624,19 @@ export class ChatBotEnhanced implements INodeType {
 		if (urlPattern.test(messageContent)) {
 			return { isSpam: true, reason: 'contains_url' };
 		}
-		
+
 		// Phone pattern
 		const phonePattern = /(\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/g;
 		if (phonePattern.test(messageContent)) {
 			return { isSpam: true, reason: 'contains_phone' };
 		}
-		
+
 		// Email pattern
 		const emailPattern = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
 		if (emailPattern.test(messageContent)) {
 			return { isSpam: true, reason: 'contains_email' };
 		}
-		
+
 		return { isSpam: false, reason: '' };
 	}
 
@@ -1678,12 +1646,12 @@ export class ChatBotEnhanced implements INodeType {
 	private static calculateStringSimilarity(str1: string, str2: string): number {
 		if (str1 === str2) return 100;
 		if (str1.length === 0 || str2.length === 0) return 0;
-		
+
 		const longer = str1.length > str2.length ? str1 : str2;
 		const shorter = str1.length > str2.length ? str2 : str1;
-		
+
 		if (longer.length === 0) return 100;
-		
+
 		const distance = ChatBotEnhanced.levenshteinDistance(longer, shorter);
 		return Math.round(((longer.length - distance) / longer.length) * 100);
 	}
@@ -1693,15 +1661,15 @@ export class ChatBotEnhanced implements INodeType {
 	 */
 	private static levenshteinDistance(str1: string, str2: string): number {
 		const matrix = [];
-		
+
 		for (let i = 0; i <= str2.length; i++) {
 			matrix[i] = [i];
 		}
-		
+
 		for (let j = 0; j <= str1.length; j++) {
 			matrix[0][j] = j;
 		}
-		
+
 		for (let i = 1; i <= str2.length; i++) {
 			for (let j = 1; j <= str1.length; j++) {
 				if (str2.charAt(i - 1) === str1.charAt(j - 1)) {
@@ -1715,7 +1683,7 @@ export class ChatBotEnhanced implements INodeType {
 				}
 			}
 		}
-		
+
 		return matrix[str2.length][str1.length];
 	}
 }
